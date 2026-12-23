@@ -71,7 +71,7 @@ def upgrade() -> None:
         sa.Column("delivery_lat", sa.Double(), nullable=False),
         sa.Column("delivery_lng", sa.Double(), nullable=False),
         sa.Column("status", order_status, nullable=False, server_default="PLACED"),
-        sa.Column("total", sa.Integer(), nullable=False),
+        sa.Column("total", sa.Numeric(10, 2), nullable=False),
         sa.Column("idempotency_key", sa.String(), nullable=False),
         sa.Column("paid_at", sa.DateTime(timezone=True), nullable=True),
         *timestamps(),
@@ -100,7 +100,7 @@ def upgrade() -> None:
         sa.Column("order_id", sa.Integer(), sa.ForeignKey("orders.id"), nullable=False),
         sa.Column("event_id", sa.String(), nullable=False, unique=True),
         sa.Column("type", sa.String(), nullable=False),
-        sa.Column("amount", sa.Integer(), nullable=False),
+        sa.Column("amount", sa.Numeric(10, 2), nullable=False),
         *timestamps(),
     )
 

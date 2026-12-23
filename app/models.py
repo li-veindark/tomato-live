@@ -1,6 +1,7 @@
 """SQLAlchemy models, matching docs/schema.dbml one-to-one.
 
-Money (orders.total, payments.amount) is an integer number of paise.
+Money (orders.total, payments.amount) is Numeric(10, 2) in rupees, read as
+Decimal. Never convert it to float: exact comparisons would break.
 All times are timestamptz (DateTime(timezone=True)).
 Defaults are server-side (Postgres fills them), exactly as in the schema.
 
@@ -10,6 +11,7 @@ it on UPDATE by itself; set it when you update a row (or add a trigger).
 
 import enum
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import (
@@ -21,6 +23,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    Numeric,
     String,
     Text,
     text,
@@ -143,7 +146,7 @@ class Order(Base):
     status: Mapped[OrderStatus] = mapped_column(
         order_status, nullable=False, server_default=OrderStatus.PLACED.value
     )
-    total: Mapped[int] = mapped_column(Integer, nullable=False)  # paise
+    total: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)  # rupees
     idempotency_key: Mapped[str] = mapped_column(String, nullable=False)
     paid_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True)
@@ -177,7 +180,7 @@ class Payment(Base):
     order_id: Mapped[int] = mapped_column(Integer, ForeignKey("orders.id"), nullable=False)
     event_id: Mapped[str] = mapped_column(String, nullable=False, unique=True)
     type: Mapped[str] = mapped_column(String, nullable=False)
-    amount: Mapped[int] = mapped_column(Integer, nullable=False)  # paise
+    amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)  # rupees
     created_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 

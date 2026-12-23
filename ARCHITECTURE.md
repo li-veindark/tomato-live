@@ -49,4 +49,22 @@ TODO
 
 ## Trade-offs
 
-TODO
+### 1. Storing money: exact decimal instead of whole-number paise
+
+**Decision:** `orders.total` and `payments.amount` are `NUMERIC(10, 2)`, in rupees.
+
+| Option | Verdict |
+| --- | --- |
+| Float | Rejected: can't store many decimals exactly, so totals drift. |
+| Integer paise | Exact, but every amount must be converted. |
+| Decimal | Chosen: exact, and stores amounts like 499.99 as they are. |
+
+**The unit problem:** the brief doesn't say if the webhook sends rupees or paise.
+`PAYMENT_AMOUNT_DIVISOR` (1 or 100) converts it to rupees, and only an exact
+match with the order total marks the order paid. A mismatch is recorded in
+`order_events` as `AMOUNT_MISMATCH`, and the order stays unpaid. We never
+accept both units: 500 could mean ₹500 or ₹5, so guessing could let an
+underpaid order through.
+
+**Cost:** code must use Python `Decimal`, never `float`, and the divisor must
+match the provider's unit.

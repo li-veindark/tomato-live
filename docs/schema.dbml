@@ -1,5 +1,5 @@
 // Tomato Live database schema
-// Money is stored in paise. All times are stored with a time zone.
+// Money is stored in rupees as decimal(10,2), e.g. 250.50. All times are stored with a time zone.
 
 Enum role {
   CUSTOMER
@@ -69,7 +69,7 @@ Table orders {
   delivery_lat "double precision" [not null]
   delivery_lng "double precision" [not null]
   status order_status [not null, default: 'PLACED']
-  total integer [not null, note: 'In paise']
+  total decimal(10,2) [not null, note: 'In rupees']
   idempotency_key varchar [not null]
   paid_at timestamptz [null, note: 'Empty until payment succeeds']
   created_at timestamptz [not null, default: `now()`]
@@ -97,7 +97,7 @@ Table payments {
   order_id integer [not null, ref: > orders.id]
   event_id varchar [not null, unique]
   type varchar [not null]
-  amount integer [not null, note: 'In paise']
+  amount decimal(10,2) [not null, note: 'In rupees, after dividing the webhook amount by PAYMENT_AMOUNT_DIVISOR']
   created_at timestamptz [not null, default: `now()`]
   updated_at timestamptz [not null, default: `now()`]
 }

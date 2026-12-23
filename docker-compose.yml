@@ -32,7 +32,11 @@ services:
     command: ["alembic", "upgrade", "head"]
     env_file: .env
     environment: &docker_urls
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Reach the other containers by service name. DATABASE_URL is blanked so
+      # the app builds the URL from POSTGRES_* (safe for any password).
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      DATABASE_URL: ""
       REDIS_URL: redis://redis:6379/0
     depends_on:
       postgres:
