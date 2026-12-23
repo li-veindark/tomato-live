@@ -1,0 +1,128 @@
+// Tomato Live database schema
+// Money is stored in paise. All times are stored with a time zone.
+
+Enum role {
+  CUSTOMER
+  RESTAURANT
+  RIDER
+  ADMIN
+}
+
+Enum order_status {
+  PLACED
+  ACCEPTED
+  READY
+  PICKED_UP
+  DELIVERED
+  CANCELLED
+}
+
+Enum offer_status {
+  PENDING
+  ACCEPTED
+  EXPIRED
+}
+
+Enum job_type {
+  DISPATCH
+  OFFER_TIMEOUT
+}
+
+Enum job_status {
+  PENDING
+  DONE
+  FAILED
+}
+
+Table users {
+  id integer [pk, increment]
+  name varchar [not null]
+  email varchar [unique, note: 'Empty for test users, who get a token directly']
+  password_hash varchar [note: 'Empty for test users']
+  user_role role [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table riders {
+  user_id integer [pk, not null, ref: > users.id]
+  capacity integer [not null, default: 2]
+  is_online boolean [not null, default: false]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table restaurants {
+  user_id integer [pk, not null, ref: > users.id]
+  lat "double precision" [not null]
+  lng "double precision" [not null]
+  is_open boolean [not null, default: true]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table orders {
+  id integer [pk, increment]
+  customer_id integer [not null, ref: > users.id]
+  restaurant_id integer [not null, ref: > restaurants.user_id]
+  rider_id integer [null, ref: > riders.user_id, note: 'Empty until a rider accepts']
+  delivery_lat "double precision" [not null]
+  delivery_lng "double precision" [not null]
+  status order_status [not null, default: 'PLACED']
+  total integer [not null, note: 'In paise']
+  idempotency_key varchar [not null]
+  paid_at timestamptz [null, note: 'Empty until payment succeeds']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (customer_id, idempotency_key) [unique]
+  }
+}
+
+Table offers {
+  id integer [pk, increment]
+  order_id integer [not null, ref: > orders.id]
+  rider_id integer [not null, ref: > riders.user_id]
+  status offer_status [not null, default: 'PENDING']
+  expires_at timestamptz [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  Note: 'Only one PENDING offer per order (partial unique index on order_id where status = PENDING)'
+}
+
+Table payments {
+  id integer [pk, increment]
+  order_id integer [not null, ref: > orders.id]
+  event_id varchar [not null, unique]
+  type varchar [not null]
+  amount integer [not null, note: 'In paise']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
+
+Table jobs {
+  id integer [pk, increment]
+  order_id integer [not null, ref: > orders.id]
+  type job_type [not null]
+  status job_status [not null, default: 'PENDING']
+  run_at timestamptz [not null, default: `now()`]
+  attempts integer [not null, default: 0]
+  last_error text [null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (status, run_at)
+  }
+}
+
+Table order_events {
+  id integer [pk, increment]
+  order_id integer [not null, ref: > orders.id]
+  event varchar [not null]
+  details json [null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null, default: `now()`]
+}
