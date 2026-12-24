@@ -1,6 +1,32 @@
-"""Authentication and roles (M1). No endpoints of its own.
 
-TODO(you): issue and verify JWTs (eval/actors hands out the tokens).
-TODO(you): a FastAPI dependency that returns the current user and checks role
-           (customer, restaurant, rider, admin).
-"""
+from pwdlib import PasswordHash
+import jwt
+from datetime import datetime, timedelta, timezone
+from app.config import get_settings
+
+password_hasher = PasswordHash.recommended()
+
+def hash_password(password: str) -> str:
+    hashed_password = password_hasher.hash(password)
+    return hashed_password
+    
+
+def verify_password(password: str, password_hash: str) -> bool:
+    return password_hasher.verify(password, password_hash)
+
+
+def create_token(user_id: int, role: str) -> str:
+    user_data = {
+        "sub" : str(user_id),
+        "role" : role,
+        "exp" : datetime.now(timezone.utc) + timedelta(hours=24),
+    }
+
+    token = jwt.encode(user_data, get_settings().jwt_secret, algorithm="HS256")
+    return token
+    
+
+def decode_token(token: str) -> dict:
+    data = jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
+    return data
+    

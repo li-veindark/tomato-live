@@ -5,6 +5,9 @@ psycopg[binary]==3.3.10
 alembic==1.20.1
 redis==8.2.1
 pydantic-settings==2.16.4
+pwdlib[argon2]
+pyjwt
+email-validator
 
 # tests
 pytest==9.2.0
