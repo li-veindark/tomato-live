@@ -1,17 +1,23 @@
 """Order endpoints. Paths are exact from BRIEF.md (":id" is written "{id}")."""
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
+
+from app.auth.dependencies import get_current_user, require_role
+from app.db import get_db
+from app.orders import service
+from app.orders.schemas import DbId, OrderCreate, OrderOut
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
 
-@router.post("")
-def create_order(idempotency_key: str | None = Header(default=None, alias="Idempotency-Key")):
-    # TODO(you): auth (customer only), request body + validation.
-    # TODO(you): idempotency: same (customer_id, Idempotency-Key) returns the
-    #            first order, never creates a second one.
-    # TODO(you): decide whether a missing Idempotency-Key is an error.
-    raise HTTPException(status_code=501, detail="Not implemented")
+@router.post("", response_model=OrderOut, status_code=201)
+def place_order(
+    body: OrderCreate,
+    idempotency_key: str = Header(min_length=1, max_length=255),
+    user=Depends(require_role("CUSTOMER")),
+    db=Depends(get_db),
+):
+    return service.place_order(db, user.id, idempotency_key, body)
 
 
 @router.post("/{id}/status")
@@ -23,7 +29,6 @@ def change_status(id: int):
     raise HTTPException(status_code=501, detail="Not implemented")
 
 
-@router.get("/{id}")
-def get_order(id: int):
-    # TODO(you): auth + ownership check. Response must include id, status, total.
-    raise HTTPException(status_code=501, detail="Not implemented")
+@router.get("/{order_id}", response_model=OrderOut)
+def get_order(order_id: DbId, user=Depends(get_current_user), db=Depends(get_db)):
+    return service.get_order_for_user(db, order_id, user)

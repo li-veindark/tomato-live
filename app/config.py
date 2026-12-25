@@ -30,11 +30,11 @@ class Settings(BaseSettings):
 
     # Secrets (required)
     jwt_secret: str
-    webhook_secret: str  # brief: must be whsec_aiopen_r2_test on the deployment
 
     # Payments: webhook amount / divisor = rupees. 1 if the provider sends rupees,
     # 100 if it sends paise. The brief doesn't state the unit; TODO: confirm with the organisers.
-    payment_amount_divisor: Decimal = Field(default=Decimal("1"), gt=0)
+    payment_webhook_secret: str
+    payment_amount_divisor: int = 1
 
     # Test hooks: POST /api/eval/actors only works when this is true
     eval_enabled: bool = False
@@ -45,6 +45,10 @@ class Settings(BaseSettings):
 
     # Worker
     worker_poll_seconds: float = 0.5
+
+    #distance
+    max_delivery_km: float = 10
+
 
     @property
     def sqlalchemy_url(self) -> str | URL:
