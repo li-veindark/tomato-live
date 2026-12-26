@@ -43,7 +43,7 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | `GET` | `/api/orders/{id}` | The order's customer, restaurant or rider, or an admin | Done |
 | `POST` | `/api/orders/{id}/status` | Depends on the change, see [Order states](#order-states) | Done |
 | `POST` | `/api/payments/webhook` | Payment provider (signed) | Done |
-| `GET` | `/api/orders/{id}/track` | The order's customer | Not started (`501`) |
+| `GET` | `/api/orders/{id}/track` | The order's customer, restaurant or rider, or an admin | Done (SSE) |
 | `POST` | `/api/riders/{id}/location` | That rider | Done |
 | `GET` | `/api/riders/{id}/offers` | That rider (also a test hook for the judges) | Done |
 | `POST` | `/api/riders/{id}/offers/{offerId}/accept` | That rider | Done |
@@ -286,7 +286,50 @@ Tested in `tests/test_eval.py`.
 
 ### Live tracking
 
-_In progress._
+`GET /api/orders/{id}/track` is a stream of server-sent events (SSE). Only the order's customer,
+restaurant or rider, or an admin, can open it (otherwise `403`).
+
+```mermaid
+sequenceDiagram
+    participant C as Customer
+    participant A as API
+    participant R as Redis channel order:{id}
+    participant D as Rider
+    C->>A: GET /track
+    A->>R: subscribe
+    A-->>C: where the order is now
+    D->>A: location ping
+    A->>R: publish the update
+    R-->>A: update
+    A-->>C: new place and ETA
+```
+
+Each event is one line of JSON:
+
+```
+data: {"order_id": 1, "status": "PICKED_UP", "rider_id": 3, "rider_location": {"lat": 28.467, "lng": 77.035}, "eta_minutes": 7}
+```
+
+**What sends an update:** every status change, an accepted offer, and every ping from the
+assigned rider while the order is `READY` or `PICKED_UP`.
+
+- The API subscribes **before** it reads the current state, so a change in between is not lost.
+- The stream closes after `DELIVERED` or `CANCELLED`.
+- If nothing happens for 15 seconds, a comment line keeps the connection open.
+- An open stream does not hold a Postgres connection. It holds one Redis connection, up to
+  1000 for each API process.
+- Updates go through Redis, so the customer and the rider can be connected to different API processes.
+- If Redis is down, status changes and accepts are still saved. Only the live update is missed.
+
+**ETA** is the straight-line distance at 20 km/h, rounded up, and at least 1 minute:
+
+| Status | Distance |
+| --- | --- |
+| `READY`, with a rider | Rider to restaurant, then restaurant to customer |
+| `PICKED_UP` | Rider to customer |
+| Any other, or no rider location | No ETA (`null`) |
+
+Tested in `tests/test_tracking.py` against a real Postgres and Redis.
 
 ---
 
@@ -330,6 +373,6 @@ order through.
 | `payments` | Payment webhook | Done |
 | `riders` | Location pings, nearby search, offers list | Done |
 | `dispatch` | Finding riders, accepting offers | Done |
-| `tracking` | Live stream and ETA | Not started |
+| `tracking` | Live stream and ETA | Done |
 | `support` | AI answers, delay reasons | Not started |
 | `eval` | Test users for the judges | Done |

@@ -11,10 +11,10 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-
+import os
 from app.config import get_settings
 
-URL = "http://localhost:8000/api/payments/webhook"
+URL = os.environ.get("API_URL", "http://localhost:8000") + "/api/payments/webhook"
 
 if len(sys.argv) < 3:
     sys.exit(__doc__)

@@ -2,13 +2,15 @@
 
 from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel, Field
-
+from sqlalchemy import select
 from app.auth.dependencies import require_role
 from app.db import get_db
-from app.orders.schemas import DbId
+from app.orders.schemas import DbId, OrderOut
+from app.models import Order, OrderStatus
 from app.riders import service
 from app.dispatch import service as dispatch_service
-from app.orders.schemas import OrderOut
+from app.tracking.service import publish_update
+
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
 
@@ -23,9 +25,15 @@ def check_is_me(rider_id, user):
 
 
 @router.post("/{rider_id}/location")
-def post_location(rider_id: DbId, body: LocationIn, user=Depends(require_role("RIDER"))):
+def post_location(rider_id: DbId, body: LocationIn, user=Depends(require_role("RIDER")), db=Depends(get_db)):
     check_is_me(rider_id, user)
     service.save_location(rider_id, body.lat, body.lng)
+
+    orders = db.scalars(select(Order).where(
+    Order.rider_id == rider_id,
+    Order.status.in_([OrderStatus.READY, OrderStatus.PICKED_UP]),)).all()
+    for order in orders:
+        publish_update(db, order)
     return {"status": "ok"}
     
 

@@ -5,6 +5,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from app.models import Order, Offer, OrderStatus, OfferStatus, Restaurant, Rider, JobType, Job, OrderEvent
 from app.riders.service import find_nearby_riders
+from app.tracking.service import publish_update
 
 OFFER_SECONDS = 30
 RADIUS_KM = 3
@@ -154,5 +155,6 @@ def accept_offer(db, rider_id, offer_id):
     db.add(OrderEvent(order_id=order.id, event="OFFER_ACCEPTED",
                                   details={"rider_id": offer.rider_id}))
     db.commit()
+    publish_update(db, order)
     return order
     

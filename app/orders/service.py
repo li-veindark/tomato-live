@@ -7,6 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from app.config import get_settings
 from app.models import Order, OrderEvent, OrderStatus, OfferStatus, JobType, Restaurant, Job, Offer
 
+
 #(from, to): roles that can do it
 TRANSITIONS = {
     (OrderStatus.PLACED, OrderStatus.ACCEPTED): {"RESTAURANT"},
@@ -155,6 +156,8 @@ def change_status(db, order_id, user, new_status):
     db.add(OrderEvent(order_id = order_id, event = order.status.value, details = {"from": old_status, "to": new_status.value, "by": role}))
     db.commit()
 
+    from app.tracking.service import publish_update
+    publish_update(db, order)
     # 10. Return the order
     return order
     

@@ -8,6 +8,7 @@ pydantic-settings==2.16.4
 pwdlib[argon2]
 pyjwt
 email-validator
+google-genai
 
 # tests
 pytest==9.2.0
