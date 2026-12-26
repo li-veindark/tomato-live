@@ -7,6 +7,8 @@ from app.auth.dependencies import require_role
 from app.db import get_db
 from app.orders.schemas import DbId
 from app.riders import service
+from app.dispatch import service as dispatch_service
+from app.orders.schemas import OrderOut
 
 router = APIRouter(prefix="/api/riders", tags=["riders"])
 
@@ -34,8 +36,7 @@ def list_offers(rider_id: DbId, user=Depends(require_role("RIDER")), db=Depends(
     return {"offers": service.get_open_offers(db, rider_id)}
 
 
-@router.post("/{rider_id}/offers/{offerId}/accept")
-def accept_offer(id: int, offerId: int):  # noqa: N803 (name kept exact from the brief)
-    # TODO(you): accept (M4): safe under races, respects capacity,
-    #            rejects an offer that expired or was already taken.
-    raise HTTPException(status_code=501, detail="Not implemented")
+@router.post("/{rider_id}/offers/{offer_id}/accept", response_model=OrderOut)
+def accept_offer(rider_id: DbId, offer_id: DbId, user = Depends(require_role("RIDER")), db=Depends(get_db)):  
+    check_is_me(rider_id, user)
+    return dispatch_service.accept_offer(db, rider_id, offer_id)

@@ -9,23 +9,69 @@ FOR UPDATE SKIP LOCKED keeps them from grabbing the same job.
 
 import logging
 import time
-
+from datetime import timedelta
 from sqlalchemy.orm import Session
-
+from sqlalchemy import func, select
 from app.config import get_settings
 from app.db import SessionLocal
+from app.models import Job, JobStatus, JobType
+from app.dispatch.service import dispatch_order, expire_offer
 
 log = logging.getLogger("worker")
+
+RETRY_SECONDS = 2
+MAX_ATTEMPTS = 5
 
 
 def run_once(db: Session) -> bool:
     """Process at most one job. Return True if a job was processed."""
-    # TODO(you): claim one job: status = PENDING and run_at <= now(),
-    #            SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1, inside a transaction.
-    # TODO(you): route by type: DISPATCH / OFFER_TIMEOUT -> app.dispatch.service.
-    # TODO(you): mark it DONE in the same transaction. On error: bump attempts,
-    #            save last_error, and retry later (run_at) or mark it FAILED.
-    return False
+    # 1. Get one job: PENDING, run_at <= func.now(), oldest run_at first
+    job = db.scalar(select(Job).where(
+        Job.status == JobStatus.PENDING,
+        Job.run_at <= func.now(),
+    ).order_by(Job.run_at).limit(1).with_for_update(skip_locked=True))
+
+    # 2. No job? return False
+    if job is None:
+        return False
+    
+    job_id = job.id
+
+    try:
+        # 3. DISPATCH: finished = dispatch_order(...)
+        # OFFER_TIMEOUT: expire_offer(...), and finished = True
+        if job.type == JobType.DISPATCH:
+            finished = dispatch_order(db, job.order_id)
+        else:
+            expire_offer(db, job.order_id)
+            finished = True
+
+        # 4. finished? status = DONE
+        # not finished? run_at = 2 seconds from now
+        if finished:
+            job.status = JobStatus.DONE
+        else:
+            job.run_at = func.now() + timedelta(seconds=RETRY_SECONDS)
+
+        db.commit()
+    except Exception as error:
+        db.rollback()
+        log.exception("job %s failed", job_id)
+        job = db.get(Job, job_id)
+
+        # 5. Add 1 to attempts, and save str(error) in last_error
+        job.attempts += 1
+        job.last_error = str(error)
+
+        # 6. attempts >= MAX_ATTEMPTS? status = FAILED
+        #    otherwise run_at = 2 seconds from now
+        if job.attempts >= MAX_ATTEMPTS:
+            job.status = JobStatus.FAILED
+        else:
+            job.run_at = func.now() + timedelta(seconds=RETRY_SECONDS)
+        
+        db.commit()
+    return True
 
 
 def main() -> None:
