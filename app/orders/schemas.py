@@ -28,3 +28,6 @@ class OrderOut(BaseModel):
     restaurant_id: int
     rider_id: int | None
     created_at: datetime
+
+class StatusUpdate(BaseModel):
+    status : OrderStatus

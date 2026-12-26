@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException
 from app.auth.dependencies import get_current_user, require_role
 from app.db import get_db
 from app.orders import service
-from app.orders.schemas import DbId, OrderCreate, OrderOut
+from app.orders.schemas import DbId, OrderCreate, OrderOut, StatusUpdate
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
 
@@ -20,13 +20,9 @@ def place_order(
     return service.place_order(db, user.id, idempotency_key, body)
 
 
-@router.post("/{id}/status")
-def change_status(id: int):
-    # TODO(you): state machine: only legal transitions
-    #            PLACED -> ACCEPTED -> READY -> PICKED_UP -> DELIVERED, plus cancellation rules.
-    # TODO(you): which role may make which transition.
-    # TODO(you): READY must enqueue a DISPATCH job (never dispatch inside this request).
-    raise HTTPException(status_code=501, detail="Not implemented")
+@router.post("/{order_id}/status", response_model=OrderOut)
+def change_status(order_id: DbId, body: StatusUpdate, user = Depends(get_current_user), db=Depends(get_db)):
+    return service.change_status(db, order_id, user, body.status)
 
 
 @router.get("/{order_id}", response_model=OrderOut)

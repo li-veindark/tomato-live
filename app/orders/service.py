@@ -5,7 +5,18 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
-from app.models import Order, OrderEvent, OrderStatus, Restaurant
+from app.models import Order, OrderEvent, OrderStatus, OfferStatus, JobType, Restaurant, Job, Offer
+
+#(from, to): roles that can do it
+TRANSITIONS = {
+    (OrderStatus.PLACED, OrderStatus.ACCEPTED): {"RESTAURANT"},
+    (OrderStatus.ACCEPTED, OrderStatus.READY ) : {"RESTAURANT"},
+    (OrderStatus.READY, OrderStatus.PICKED_UP) : {"RIDER"},
+    (OrderStatus.PICKED_UP, OrderStatus.DELIVERED) : {"RIDER"},
+    (OrderStatus.PLACED, OrderStatus.CANCELLED) : {"CUSTOMER", "RESTAURANT", "ADMIN"},
+    (OrderStatus.ACCEPTED, OrderStatus.CANCELLED) : {"RESTAURANT", "ADMIN"},
+    (OrderStatus.READY, OrderStatus.CANCELLED) : {"ADMIN"}
+}
 
 
 def distance_km(lat1, lng1, lat2, lng2) -> float:
@@ -91,3 +102,59 @@ def get_order_for_user(db, order_id, user):
     if not is_admin and not is_part_of_order:
         raise HTTPException(status_code=403, detail="This is not your order")
     return order
+
+
+def change_status(db, order_id, user, new_status):
+    role = user.user_role.value
+
+    # 1. Find the order and lock it. Missing? 404
+    order = db.scalar(
+        select(Order).where(Order.id==order_id).with_for_update()
+    )
+
+    if order is None:
+        raise HTTPException(status_code=404, detail="Order not found")
+
+    # 2. Not part of this order, and not an admin? 403
+    is_admin = role == "ADMIN"
+    is_part_of_order = user.id in (order.customer_id, order.restaurant_id, order.rider_id)
+    if not is_admin and not is_part_of_order:
+        raise HTTPException(status_code=403, detail="This is not your order")
+
+    # 3. Is this move in the table? No? 409
+    allowed_roles = TRANSITIONS.get((order.status, new_status))
+    if not allowed_roles:
+        raise HTTPException(status_code=409, detail=f"Cannot go from {order.status.value} to {new_status.value}")
+
+    # 4. Is this role in allowed_roles? No? 403
+    if role not in allowed_roles:
+        raise HTTPException(status_code=403, detail="Your role cannot make this change")
+
+    # 5. Moving to ACCEPTED, but not paid yet? 409
+    if new_status == OrderStatus.ACCEPTED and order.paid_at is None:
+        raise HTTPException(status_code=409, detail="This order has not been paid yet")
+
+    old_status = order.status.value
+    order.status = new_status
+
+    # 7. Food is ready: leave a job for the worker
+    if new_status == OrderStatus.READY:
+        db.add(Job(order_id = order_id, type = JobType.DISPATCH))
+
+    # 8. Cancelled: close the open offer, and note a refund if they paid
+    if new_status == OrderStatus.CANCELLED:
+        offer = db.scalar(
+            select(Offer).where(Offer.order_id == order_id, Offer.status == OfferStatus.PENDING)
+        )
+        if offer:
+            offer.status = OfferStatus.EXPIRED
+        if order.paid_at is not None:
+            db.add(OrderEvent(order_id = order_id, event = "REFUND_NEEDED", details={"amount": str(order.total)}))
+
+    # 9. Write it in the history, and save everything
+    db.add(OrderEvent(order_id = order_id, event = order.status.value, details = {"from": old_status, "to": new_status.value, "by": role}))
+    db.commit()
+
+    # 10. Return the order
+    return order
+    

@@ -32,8 +32,8 @@ worker picks it up. This keeps dispatch out of the HTTP request.
 
 ## 2. API
 
-Paths are exactly as in the brief. Every endpoint except login, the payment webhook and
-`/health` needs a `Bearer` token from login.
+Paths are exactly as in the brief. Every endpoint except login, the payment webhook,
+`/api/eval/actors` and `/health` needs a `Bearer` token from login.
 
 | Method | Path | Who | Status |
 | --- | --- | --- | --- |
@@ -41,14 +41,14 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | `GET` | `/api/auth/me` | Any logged-in user | Done |
 | `POST` | `/api/orders` | Customer | Done |
 | `GET` | `/api/orders/{id}` | The order's customer, restaurant or rider, or an admin | Done |
-| `POST` | `/api/orders/{id}/status` | Depends on the change | Not started (`501`) |
+| `POST` | `/api/orders/{id}/status` | Depends on the change, see [Order states](#order-states) | Done |
 | `POST` | `/api/payments/webhook` | Payment provider (signed) | Done |
 | `GET` | `/api/orders/{id}/track` | The order's customer | Not started (`501`) |
-| `POST` | `/api/riders/{id}/location` | Rider | Not started (`501`) |
-| `GET` | `/api/riders/{id}/offers` | Rider (also a test hook for the judges) | Not started (`501`) |
+| `POST` | `/api/riders/{id}/location` | That rider | Done |
+| `GET` | `/api/riders/{id}/offers` | That rider (also a test hook for the judges) | Done |
 | `POST` | `/api/riders/{id}/offers/{offerId}/accept` | Rider | Not started (`501`) |
 | `POST` | `/api/support/ask` | Customer | Not started (`501`) |
-| `POST` | `/api/eval/actors` | Judges (test hook) | Not started (`501`) |
+| `POST` | `/api/eval/actors` | Judges (test hook), only when `EVAL_ENABLED` is true | Done |
 | `GET` | `/health` | Anyone | Done |
 
 **Status codes used so far:**
@@ -56,9 +56,9 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | Code | Meaning |
 | --- | --- |
 | `401` | No token, a bad or expired token, a wrong password, or a bad webhook signature |
-| `403` | Logged in, but the wrong role, or not your order |
-| `404` | The restaurant or order does not exist |
-| `409` | The restaurant is closed, or the idempotency key was reused with a different body |
+| `403` | Logged in, but the wrong role, not your order, or not your rider account |
+| `404` | The restaurant or order does not exist, or `/api/eval/actors` is turned off |
+| `409` | The restaurant is closed, the idempotency key was reused with a different body, the status change is not allowed, or the order is not paid yet |
 | `422` | The request body is invalid, or the address is too far to deliver to |
 
 ---
@@ -83,7 +83,7 @@ database clock, so a late accept gets a `409` even if the worker has not expired
 
 ### How location writes scale
 
-_In progress._ Each ping overwrites the rider's last position in Redis and is not written to
+Each ping overwrites the rider's last position in Redis and is not written to
 Postgres. 100 riders sending a ping every 5 seconds is only 20 pings per second.
 
 ---
@@ -156,6 +156,39 @@ stateDiagram-v2
     CANCELLED --> [*]
 ```
 
+`POST /api/orders/{id}/status` with `{"status": "<new status>"}` makes one move. Only these are allowed:
+
+| From | To | Who |
+| --- | --- | --- |
+| `PLACED` | `ACCEPTED` | Restaurant, only if the order is paid |
+| `ACCEPTED` | `READY` | Restaurant |
+| `READY` | `PICKED_UP` | The assigned rider |
+| `PICKED_UP` | `DELIVERED` | The assigned rider |
+| `PLACED` | `CANCELLED` | Customer, restaurant or admin |
+| `ACCEPTED` | `CANCELLED` | Restaurant or admin |
+| `READY` | `CANCELLED` | Admin |
+
+The API locks the order row (`FOR UPDATE`), then checks in this order:
+
+1. the order exists (otherwise `404`),
+2. the user is part of this order, or an admin (otherwise `403`),
+3. the move is in the table (otherwise `409`),
+4. the user's role may make it (otherwise `403`),
+5. the order is paid, if it is moving to `ACCEPTED` (otherwise `409`).
+
+These are saved in one transaction with the new status:
+
+- **Every change:** an `order_events` row with the old status, the new status and the role.
+- **`READY`:** a `DISPATCH` job for the worker. No rider is searched for inside the request.
+- **`CANCELLED`:** the pending offer, if any, becomes `EXPIRED`. If the order was paid, a
+  `REFUND_NEEDED` event is added.
+
+Because of the lock, two changes sent together run one after the other. The second one sees the
+new status, so it is refused if the move is no longer allowed.
+
+Tested in `tests/test_order_status.py` against a real Postgres: every combination of old status,
+new status and role, plus parallel requests.
+
 ### Payment webhook
 
 The provider signs each webhook with the header `X-Signature: t=<unix time>,v1=<hmac>`. The
@@ -184,9 +217,40 @@ the provider does not keep retrying events we have already recorded.
 
 Tested with `scripts/send_payment.py`, which signs requests the same way the provider does.
 
+### Rider locations
+
+`POST /api/riders/{id}/location` with `{"lat", "lng"}` saves a ping. A rider can only send their
+own location (otherwise `403`). Latitude must be between -85 and 85, because Redis GEO does not
+accept places closer to the poles (otherwise `422`).
+
+Each ping writes two Redis keys:
+
+| Key | Type | Holds |
+| --- | --- | --- |
+| `location` | GEO set | Each rider's last position |
+| `last_seen` | Sorted set | The time of each rider's last ping |
+
+`find_nearby_riders(lat, lng, radius_km)` searches `location`, nearest first, and leaves out
+anyone whose last ping is more than 60 seconds old. So a silent rider goes offline without a
+clean-up job, and the next ping brings them back.
+
+Tested in `tests/test_riders.py` against a real Redis and Postgres.
+
 ### Dispatch and offers
 
-_In progress._
+_In progress._ `GET /api/riders/{id}/offers` works: it returns only that rider's `PENDING` offers
+that have not passed `expires_at`. Creating and accepting offers is not started.
+
+### Test users for the judges
+
+`POST /api/eval/actors` creates riders, restaurants and customers, and returns their IDs and
+tokens. It works only when `EVAL_ENABLED` is true, and is a `404` otherwise.
+
+- Restaurants and riders are placed at random within about 1 km of `near`.
+- Each new rider's location is saved as a ping, so they are online for the first 60 seconds.
+  After that they need to send their own pings.
+
+Tested in `tests/test_eval.py`.
 
 ### Live tracking
 
@@ -230,10 +294,10 @@ order through.
 | Module | Job | Status |
 | --- | --- | --- |
 | `auth` | Login, `/me`, tokens, role checks | Done |
-| `orders` | Orders and their states | In progress: placing and viewing done; status changes not started |
+| `orders` | Orders and their states | Done |
 | `payments` | Payment webhook | Done |
-| `riders` | Location pings, offers | Not started |
+| `riders` | Location pings, nearby search, offers list | In progress: accepting an offer not started |
 | `dispatch` | Finding riders, accepting offers | Not started |
 | `tracking` | Live stream and ETA | Not started |
 | `support` | AI answers, delay reasons | Not started |
-| `eval` | Test users for the judges | Not started |
+| `eval` | Test users for the judges | Done |
