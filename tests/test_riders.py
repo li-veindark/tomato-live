@@ -9,8 +9,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.auth.security import create_token
-from app.models import Offer, OfferStatus, Order, Restaurant, Rider, Role, User
+from app.models import Offer, OfferStatus, Order
 from app.riders import service
 
 HERE = (28.4595, 77.0266)
@@ -19,25 +18,6 @@ pytestmark = pytest.mark.usefixtures("own_redis_keys")  # for every test in this
 
 
 # ---------------------------------------------------------------- setup
-
-
-@pytest.fixture
-def new_user(Session):
-    """Create a user, and return their id and login header."""
-
-    def make(role="RIDER"):
-        with Session() as db:
-            user = User(name=role, user_role=Role[role])
-            db.add(user)
-            db.flush()  # gives us user.id
-            if role == "RIDER":
-                db.add(Rider(user_id=user.id))
-            if role == "RESTAURANT":
-                db.add(Restaurant(user_id=user.id, lat=HERE[0], lng=HERE[1]))
-            db.commit()
-            return user.id, {"Authorization": f"Bearer {create_token(user.id, role)}"}
-
-    return make
 
 
 def silent_for(rider_id, seconds):

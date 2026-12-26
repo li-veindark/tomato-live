@@ -46,7 +46,7 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | `GET` | `/api/orders/{id}/track` | The order's customer | Not started (`501`) |
 | `POST` | `/api/riders/{id}/location` | That rider | Done |
 | `GET` | `/api/riders/{id}/offers` | That rider (also a test hook for the judges) | Done |
-| `POST` | `/api/riders/{id}/offers/{offerId}/accept` | Rider | Not started (`501`) |
+| `POST` | `/api/riders/{id}/offers/{offerId}/accept` | That rider | Done |
 | `POST` | `/api/support/ask` | Customer | Not started (`501`) |
 | `POST` | `/api/eval/actors` | Judges (test hook), only when `EVAL_ENABLED` is true | Done |
 | `GET` | `/health` | Anyone | Done |
@@ -57,8 +57,8 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | --- | --- |
 | `401` | No token, a bad or expired token, a wrong password, or a bad webhook signature |
 | `403` | Logged in, but the wrong role, not your order, or not your rider account |
-| `404` | The restaurant or order does not exist, or `/api/eval/actors` is turned off |
-| `409` | The restaurant is closed, the idempotency key was reused with a different body, the status change is not allowed, or the order is not paid yet |
+| `404` | The restaurant, order or offer does not exist, or `/api/eval/actors` is turned off |
+| `409` | The restaurant is closed, the idempotency key was reused with a different body, the status change is not allowed, the order is not paid yet, or the offer can no longer be accepted |
 | `422` | The request body is invalid, or the address is too far to deliver to |
 
 ---
@@ -67,18 +67,19 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 
 ### No double assignment
 
-_In progress._
-
 | Risk | Protection |
 | --- | --- |
 | Two live offers for one order | Partial unique index on `offers(order_id)` where status is `PENDING` |
-| Two riders accept the same order | The order row is locked, then checked for an existing rider |
-| One rider goes over capacity | The rider row is locked before counting their active orders |
+| Two riders accept the same order | The order row is locked, then checked for an existing rider. An order also has only one open offer at a time |
+| One rider goes over capacity | The rider row is locked before counting, both when offering and when accepting |
 | Two workers take the same job | `FOR UPDATE SKIP LOCKED` |
+
+Dispatch and accept both lock the **order first, then the rider**, so they can't deadlock
+by waiting for each other.
 
 ### Late accept, after the 30-second timeout
 
-_In progress._ Every offer has an `expires_at` time. The accept request checks it against the
+Every offer has an `expires_at` time. The accept request checks it against the
 database clock, so a late accept gets a `409` even if the worker has not expired the offer yet.
 
 ### How location writes scale
@@ -238,8 +239,39 @@ Tested in `tests/test_riders.py` against a real Redis and Postgres.
 
 ### Dispatch and offers
 
-_In progress._ `GET /api/riders/{id}/offers` works: it returns only that rider's `PENDING` offers
-that have not passed `expires_at`. Creating and accepting offers is not started.
+The worker takes one due job at a time from the `jobs` table. Several workers can run together.
+
+**`DISPATCH` job**, added when an order becomes `READY`:
+
+1. Lock the order. Stop if it is no longer `READY`, or already has a rider or an open offer.
+2. Find online riders within 3 km of the restaurant.
+3. Sort them: fewest offers for this order first, then nearest. So a late offer moves on to the
+   next rider, and riders take turns if nobody accepts.
+4. Take the first rider with a free place. Active orders (`READY` or `PICKED_UP`) and open
+   offers both count towards `capacity`. A rider locked by another worker is skipped.
+5. Save the offer (30 seconds) together with an `OFFER_TIMEOUT` job for when it ends.
+
+If no rider is free, the job runs again 2 seconds later.
+
+**`OFFER_TIMEOUT` job:** if the offer is still open, it becomes `EXPIRED` and a new `DISPATCH`
+job is added. If it was accepted or cancelled, nothing happens.
+
+**Accept**, `POST /api/riders/{id}/offers/{offerId}/accept`:
+
+1. The offer must exist and belong to this rider (otherwise `404`).
+2. Lock the order, then the rider, and read the offer again.
+3. If it is already accepted, return the same order, so a retry is safe.
+4. The offer must be open and on time, the order `READY` with no rider, and the rider below
+   capacity (otherwise `409`).
+5. Mark the offer `ACCEPTED`, set the order's `rider_id` and add an `OFFER_ACCEPTED` event, in
+   one transaction.
+
+`GET /api/riders/{id}/offers` lists only that rider's open offers that are still on time.
+
+**Errors:** a job that fails is tried again after 2 seconds, and marked `FAILED` after 5 tries.
+
+Tested in `tests/test_dispatch.py` against a real Postgres and Redis, including parallel workers,
+parallel accepts, and accept against cancel.
 
 ### Test users for the judges
 
@@ -296,8 +328,8 @@ order through.
 | `auth` | Login, `/me`, tokens, role checks | Done |
 | `orders` | Orders and their states | Done |
 | `payments` | Payment webhook | Done |
-| `riders` | Location pings, nearby search, offers list | In progress: accepting an offer not started |
-| `dispatch` | Finding riders, accepting offers | Not started |
+| `riders` | Location pings, nearby search, offers list | Done |
+| `dispatch` | Finding riders, accepting offers | Done |
 | `tracking` | Live stream and ETA | Not started |
 | `support` | AI answers, delay reasons | Not started |
 | `eval` | Test users for the judges | Done |

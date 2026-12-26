@@ -19,9 +19,11 @@ from sqlalchemy import create_engine, make_url, text  # noqa: E402
 from sqlalchemy.exc import OperationalError  # noqa: E402
 from sqlalchemy.orm import sessionmaker  # noqa: E402
 
+from app.auth.security import create_token  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.db import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app.models import Restaurant, Rider, Role, User  # noqa: E402
 from app.riders import service  # noqa: E402
 
 
@@ -79,3 +81,22 @@ def own_redis_keys(monkeypatch):
     monkeypatch.setattr(service, "LAST_SEEN", f"{prefix}_last_seen")
     yield
     service.redis_client.delete(service.LOCATIONS, service.LAST_SEEN)
+
+
+@pytest.fixture
+def new_user(Session):
+    """Create a user, and return their id and login header."""
+
+    def make(role="RIDER", capacity=2):
+        with Session() as db:
+            user = User(name=role, user_role=Role[role])
+            db.add(user)
+            db.flush()  # gives us user.id
+            if role == "RIDER":
+                db.add(Rider(user_id=user.id, capacity=capacity))
+            if role == "RESTAURANT":
+                db.add(Restaurant(user_id=user.id, lat=28.4595, lng=77.0266))
+            db.commit()
+            return user.id, {"Authorization": f"Bearer {create_token(user.id, role)}"}
+
+    return make
