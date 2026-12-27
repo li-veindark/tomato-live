@@ -96,7 +96,17 @@ Every error has the same shape:
 | 405 | `METHOD_NOT_ALLOWED` |
 | 409 | `CONFLICT` |
 | 422 | `INVALID_INPUT`. The message starts with the first field that is wrong |
+| 429 | `TOO_MANY_REQUESTS`, see [Rate limits](#rate-limits) |
 | 500 | `SERVER_ERROR` |
+
+## Rate limits
+
+| Endpoint | Limit |
+| --- | --- |
+| `POST /api/auth/login` | 10 a minute for each email |
+| `POST /api/support/ask` | 10 a minute for each user |
+
+Above the limit, the answer is a `429` with a `Retry-After` header. Other endpoints, including rider locations, are not limited.
 
 ## Feature status
 
@@ -111,7 +121,8 @@ Every error has the same shape:
 | M7 AI support | Done | Answers from real order data through tool calls. Every answer is checked against the real status, and every reply has a delay reason |
 | G1 Dispatch race tests | Done | [tests/test_dispatch.py](tests/test_dispatch.py) |
 | G2 Simulator | Done | 200 orders and 100 moving riders, see [Simulator](#simulator) |
-| Bonus | Not built yet | |
+| Bonus: rate limiting | Done | See [Rate limits](#rate-limits) |
+| Bonus: batching, surge-aware assignment | Not built | |
 
 ## Setup
 
@@ -175,16 +186,23 @@ Copy [.env.example](.env.example) to `.env`. Never commit `.env`.
 
 ## Simulator
 
-100 moving riders and 200 orders, all through the real API (`python -m scripts.simulate`):
+100 moving riders and up to 300 orders, all through the real API:
 
-| Check | Result |
-| --- | --- |
-| Delivered | 200 of 200, in 31 seconds |
-| Orders given to two riders | 0 |
-| Riders over capacity | 0 |
-| Unexpected errors | 0 |
+| Check | Live link, 300 orders | My laptop, 200 orders |
+| --- | --- | --- |
+| Delivered | 300 of 300, in 119 seconds | 200 of 200, in 31 seconds |
+| Orders given to two riders | 0 | 0 |
+| Riders over capacity | 0 | 0 |
+| Unexpected errors | 0 | 0 |
 
-Run on my laptop with one worker.
+The laptop run used one worker. To run it yourself, start the API and a worker with `EVAL_ENABLED=true`, then:
+
+```bash
+python -m scripts.simulate        # 200 orders
+python -m scripts.simulate 300    # or any other number
+```
+
+Set `API_URL` to test another server.
 
 ## Deployment
 

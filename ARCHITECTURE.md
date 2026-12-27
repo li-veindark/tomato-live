@@ -60,6 +60,7 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | `404` | The restaurant, order or offer does not exist, or `/api/eval/actors` is turned off |
 | `409` | The restaurant is closed, the idempotency key was reused with a different body, the status change is not allowed, the order is not paid yet, or the offer can no longer be accepted |
 | `422` | The request body is invalid, or the address is too far to deliver to |
+| `429` | Too many logins or support questions, see [Rate limits](#rate-limits) |
 
 **Every error has the same shape**, set in one place (`app/errors.py`):
 
@@ -72,6 +73,23 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 - A crash gives a `500` with "Something went wrong". The details go to the server log, never to the caller.
 
 Tested in `tests/test_errors.py`.
+
+### Rate limits
+
+Two endpoints are limited: login (10 a minute for each email) slows down password guessing, and
+support questions (10 a minute for each user) protect the AI quota.
+
+- Each user or email has a counter in Redis for the current minute. `INCR` adds one and returns the
+  new count in one step, so parallel requests are all counted, even with several API processes.
+- Old counters delete themselves after 2 minutes.
+- Limits are per user or email, **not per IP address**, because many riders can share one network.
+- If Redis is down, requests are let through. No limit is better than nobody being able to log in.
+
+**What we give up:** counts start again at each full minute, so someone can send 10 requests just
+before it and 10 just after. Failed logins also count against the real owner of the email, so
+someone else can block their login for up to a minute.
+
+Tested in `tests/test_rate_limit.py`.
 
 ---
 

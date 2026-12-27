@@ -44,7 +44,16 @@ def call(method, path, actor=None, headers=None, **kwargs):
     headers = dict(headers or {})
     if actor:
         headers["Authorization"] = f"Bearer {actor['token']}"
-    response = http.request(method, path, headers=headers, **kwargs)
+
+    for tries_left in (2, 1, 0):
+        try:
+            response = http.request(method, path, headers=headers, **kwargs)
+            break
+        except httpx.TransportError:  # the network failed, not the app: send it again
+            if not tries_left:
+                raise
+            time.sleep(0.5)
+            
     # A 409 is normal here: an offer can run out just before it is accepted
     if response.status_code >= 400 and response.status_code != 409:
         with lock:
