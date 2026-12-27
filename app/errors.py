@@ -3,6 +3,14 @@ import logging
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
+from pydantic import BaseModel
+
+class ErrorDetail(BaseModel):
+    code: str
+    message: str
+
+class ErrorOut(BaseModel):
+    error: ErrorDetail
 
 log = logging.getLogger("app")
 

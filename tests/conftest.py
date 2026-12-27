@@ -23,6 +23,7 @@ from app.auth.security import create_token  # noqa: E402
 from app.config import get_settings  # noqa: E402
 from app.db import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402
+from app import rate_limit  # noqa: E402
 from app.models import Restaurant, Rider, Role, User  # noqa: E402
 from app.riders import service  # noqa: E402
 
@@ -66,6 +67,21 @@ def client(Session):
     # A crash becomes a 500 response, as it would on the live link
     yield TestClient(app, raise_server_exceptions=False)
     app.dependency_overrides.pop(get_db)
+
+
+@pytest.fixture(autouse=True)
+def own_rate_limits(monkeypatch):
+    """Count each test's requests separately. Test users get the same ids in every run."""
+    real, prefix = rate_limit.redis_client, f"test_{uuid.uuid4().hex[:8]}"
+
+    class OwnKeys:
+        def incr(self, key):
+            return real.incr(f"{prefix}:{key}")
+
+        def expire(self, key, seconds):
+            return real.expire(f"{prefix}:{key}", seconds)
+
+    monkeypatch.setattr(rate_limit, "redis_client", OwnKeys())
 
 
 @pytest.fixture

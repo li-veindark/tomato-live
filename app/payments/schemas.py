@@ -11,6 +11,6 @@ class PaymentData(BaseModel):
 
 
 class PaymentEvent(BaseModel):
-    id: str = Field(min_length=1, max_length=255)
-    type: str = Field(min_length=1, max_length=255)
+    id: str = Field(min_length=1, max_length=255, pattern=r"^[^\x00]+$")
+    type: str = Field(min_length=1, max_length=255, pattern=r"^[^\x00]+$")
     data: PaymentData

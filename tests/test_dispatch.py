@@ -302,6 +302,30 @@ def test_failing_job_is_given_up_after_5_tries(monkeypatch, ready_order, run_wor
     assert (job.status.value, job.attempts, job.last_error) == ("FAILED", 5, "boom")
 
 
+def test_failing_job_stays_locked_until_the_attempt_is_saved(
+    monkeypatch, Session, ready_order, run_worker, rows
+):
+    """Otherwise another worker takes it in between, and it runs more than 5 times."""
+    order_id, free = ready_order(), []
+
+    def fail(db, order_id):
+        db.add(OrderEvent(order_id=order_id, event="HALF_DONE"))
+        db.flush()
+        raise RuntimeError("boom")
+
+    def look_from_another_worker(*args):
+        with Session() as db:
+            free.append(db.scalar(select(Job.id).with_for_update(skip_locked=True)))
+
+    monkeypatch.setattr(worker, "dispatch_order", fail)
+    monkeypatch.setattr(worker.log, "exception", look_from_another_worker)
+    run_worker()
+
+    assert free == [None]  # it failed once, and nobody else could take the job
+    assert rows(Job, order_id)[0].attempts == 1
+    assert rows(OrderEvent, order_id) == []  # the half-done work was undone
+
+
 # ---------------------------------------------------------------- races
 
 

@@ -12,12 +12,10 @@ from app.riders.router import router as riders_router
 from app.support.router import router as support_router
 from app.tracking.router import router as tracking_router
 from app.auth.router import router as auth_router
-from app.errors import add_error_handlers
-
-app = FastAPI(title="Tomato Live", version="0.1.0")
+from app.errors import add_error_handlers, ErrorOut
 
 # : one consistent error format for every error (M1):
-app = FastAPI(title="Tomato Live", version="0.1.0")
+app = FastAPI(title="Tomato Live", version="0.1.0", responses={422: {"model": ErrorOut}})
 add_error_handlers(app)
 
 

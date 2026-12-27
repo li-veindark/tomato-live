@@ -12,7 +12,10 @@ def hash_password(password: str) -> str:
     
 
 def verify_password(password: str, password_hash: str) -> bool:
-    return password_hasher.verify(password, password_hash)
+    try:
+        return password_hasher.verify(password, password_hash)
+    except UnicodeEncodeError:
+        return False
 
 
 def create_token(user_id: int, role: str) -> str:

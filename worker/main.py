@@ -10,6 +10,7 @@ FOR UPDATE SKIP LOCKED keeps them from grabbing the same job.
 import logging
 import time
 from datetime import timedelta
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 from sqlalchemy import func, select
 from app.config import get_settings
@@ -40,11 +41,15 @@ def run_once(db: Session) -> bool:
     try:
         # 3. DISPATCH: finished = dispatch_order(...)
         # OFFER_TIMEOUT: expire_offer(...), and finished = True
-        if job.type == JobType.DISPATCH:
-            finished = dispatch_order(db, job.order_id)
-        else:
-            expire_offer(db, job.order_id)
-            finished = True
+        # The savepoint (begin_nested) means an error undoes only this work.
+        # The job stays locked, so no other worker can take it before
+        # the failed attempt is saved below.
+        with db.begin_nested():
+            if job.type == JobType.DISPATCH:
+                finished = dispatch_order(db, job.order_id)
+            else:
+                expire_offer(db, job.order_id)
+                finished = True
 
         # 4. finished? status = DONE
         # not finished? run_at = 2 seconds from now
@@ -55,9 +60,13 @@ def run_once(db: Session) -> bool:
 
         db.commit()
     except Exception as error:
-        db.rollback()
         log.exception("job %s failed", job_id)
-        job = db.get(Job, job_id)
+
+        # Lost the database connection: Postgres has already undone everything,
+        # and the job is still PENDING, so a later pass tries it again
+        if isinstance(error, DBAPIError) and error.connection_invalidated:
+            db.rollback()
+            return False
 
         # 5. Add 1 to attempts, and save str(error) in last_error
         job.attempts += 1

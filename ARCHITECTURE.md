@@ -61,6 +61,18 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | `409` | The restaurant is closed, the idempotency key was reused with a different body, the status change is not allowed, the order is not paid yet, or the offer can no longer be accepted |
 | `422` | The request body is invalid, or the address is too far to deliver to |
 
+**Every error has the same shape**, set in one place (`app/errors.py`):
+
+```json
+{"error": {"code": "INVALID_INPUT", "message": "body.total: Input should be greater than 0"}}
+```
+
+- `code` depends only on the status code, so an app can check it safely. `message` is for people.
+- For invalid input, the message names the first field that is wrong.
+- A crash gives a `500` with "Something went wrong". The details go to the server log, never to the caller.
+
+Tested in `tests/test_errors.py`.
+
 ---
 
 ## 3. Key guarantees
@@ -269,9 +281,15 @@ job is added. If it was accepted or cancelled, nothing happens.
 `GET /api/riders/{id}/offers` lists only that rider's open offers that are still on time.
 
 **Errors:** a job that fails is tried again after 2 seconds, and marked `FAILED` after 5 tries.
+The work runs inside a savepoint, so an error undoes the half-done work but keeps the job locked
+until the failed try is counted. Otherwise another worker could take the job in between.
 
 Tested in `tests/test_dispatch.py` against a real Postgres and Redis, including parallel workers,
 parallel accepts, and accept against cancel.
+
+`python -m scripts.simulate` tests the same rules from outside, through the real API: 100 moving
+riders and 200 orders. It fails if an order goes to two riders, a rider goes over capacity, an
+order is not delivered, or any request gives an unexpected error.
 
 ### Test users for the judges
 
@@ -378,10 +396,28 @@ Tested in `tests/test_support.py` with a fake AI, so the tests never call Gemini
 | # | Decision | Instead of | What we give up |
 | --- | --- | --- | --- |
 | 1 | Exact decimal for money | Float, integer paise | Code must always use `Decimal` |
-| 2 | Postgres | MySQL | _Your words_ |
-| 3 | Jobs table in Postgres | Celery | _Your words_ |
-| 4 | Total comes from the request | Calculating it from a menu | _Your words_ |
+| 2 | Postgres | MySQL | I had more experience with MySQL |
+| 3 | Jobs table in Postgres | Celery | Up to 0.5 s of delay, and no ready-made dashboard |
+| 4 | Total comes from the request | Calculating it from a menu | We trust the client's price |
+| 5 | Rider locations only in Redis | Saving every ping in Postgres | No history of where riders have been |
+| 6 | ETA from straight-line distance at 20 km/h | A maps service | Ignores roads and traffic |
+| 7 | Code picks the delay reason and checks the AI | Trusting the AI's answer | Answers sound less natural at times |
+| 8 | If Redis is down, logins are not limited | Blocking every login | No protection until Redis is back |
 
+**2. Postgres instead of MySQL.** An order can have many old offers but only one open one. A
+partial unique index makes the database enforce that, even if our code has a bug. MySQL has no
+partial indexes, so we would need a workaround.
+
+**3. Jobs table instead of Celery.** The new status and the dispatch job are saved in one
+transaction, so an order can never be READY without a job. With Celery, the job goes to a
+separate system, and one save could succeed while the other fails. `SKIP LOCKED` lets several
+workers share the table safely.
+
+**4. Total from the request.** The brief has no menu, so there are no prices to add up. A real
+system must calculate the total itself.
+
+**5. Locations only in Redis.** A position is out of date after 5 seconds, so losing it costs
+little: the next ping replaces it. Redis also saves to disk (AOF).
 <details>
 <summary><b>1. Money: exact decimal instead of whole-number paise</b></summary>
 

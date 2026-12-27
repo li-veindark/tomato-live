@@ -80,11 +80,29 @@ data: {"order_id": 1, "status": "PICKED_UP", "rider_id": 3, "rider_location": {"
 
 `status` and `delay_reason` always come from the database, never from the AI. If the AI fails, or its answer does not match the real status, the customer gets a plain answer built from the same data.
 
+## Errors
+
+Every error has the same shape:
+
+```json
+{"error": {"code": "CONFLICT", "message": "Cannot go from PLACED to READY"}}
+```
+
+| Status | Code |
+| --- | --- |
+| 401 | `UNAUTHORIZED` |
+| 403 | `FORBIDDEN` |
+| 404 | `NOT_FOUND` |
+| 405 | `METHOD_NOT_ALLOWED` |
+| 409 | `CONFLICT` |
+| 422 | `INVALID_INPUT`. The message starts with the first field that is wrong |
+| 500 | `SERVER_ERROR` |
+
 ## Feature status
 
 | Requirement | Status | Notes |
 | --- | --- | --- |
-| M1 Auth and roles | Partly done | JWT login, four roles and input validation work. One consistent error format is still missing |
+| M1 Auth and roles | Done | JWT login, four roles, input validation and [one error format](#errors) |
 | M2 Order state machine, idempotency | Done | Only allowed changes go through. The same `Idempotency-Key` returns the same order |
 | M3 Rider locations | Done | Stored in Redis GEO. Riders silent for 60 seconds go offline |
 | M4 Dispatch | Done | Nearest free rider within 3 km, 30 seconds to accept, then the next rider |
@@ -92,7 +110,7 @@ data: {"order_id": 1, "status": "PICKED_UP", "rider_id": 3, "rider_location": {"
 | M6 Payments | Done | Signature checked, repeated events ignored, no ACCEPTED before payment |
 | M7 AI support | Done | Answers from real order data through tool calls. Every answer is checked against the real status, and every reply has a delay reason |
 | G1 Dispatch race tests | Done | [tests/test_dispatch.py](tests/test_dispatch.py) |
-| G2 Simulator | Not built yet | |
+| G2 Simulator | Done | 200 orders and 100 moving riders, see [Simulator](#simulator) |
 | Bonus | Not built yet | |
 
 ## Setup
@@ -155,6 +173,19 @@ Copy [.env.example](.env.example) to `.env`. Never commit `.env`.
 | `WORKER_POLL_SECONDS` | How often the worker looks for new jobs. Default `0.5` |
 | `MAX_DELIVERY_KM` | Longest delivery distance from the restaurant. Default `10` |
 
+## Simulator
+
+100 moving riders and 200 orders, all through the real API (`python -m scripts.simulate`):
+
+| Check | Result |
+| --- | --- |
+| Delivered | 200 of 200, in 31 seconds |
+| Orders given to two riders | 0 |
+| Riders over capacity | 0 |
+| Unexpected errors | 0 |
+
+Run on my laptop with one worker.
+
 ## Deployment
 
 Runs on Railway as four services: the API, the worker, Postgres and Redis. The API and the worker use the same [Dockerfile](Dockerfile) and the same variables. The worker's start command is `python -m worker.main`.
@@ -163,4 +194,4 @@ Runs on Railway as four services: the API, the worker, Postgres and Redis. The A
 
 I used Claude Code to set up the project skeleton, review and test my code, write tests, and help with the docs and deployment. I wrote the core logic myself.
 
-The full log, with what I asked for, what the AI did and how it was checked, is in [docs/ai-usage-logs.md](docs/ai-usage-logs.md). Errors found along the way are in [docs/error.log](docs/error.log).
+The full log, with what I asked for, what the AI did and how it was checked, is in [docs/ai-usage-logs.md](docs/ai-usage-logs.md).

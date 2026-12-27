@@ -6,6 +6,7 @@ from sqlalchemy import select
 from fastapi import HTTPException
 from app.auth.security import create_token, verify_password
 from app.auth.dependencies import get_current_user
+from app.rate_limit import check_rate_limit
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -27,6 +28,7 @@ class LoginResponse(BaseModel):
 
 @router.post("/login", response_model=LoginResponse)
 def login(body: LoginRequest, db=Depends(get_db)):
+    check_rate_limit("login", body.email.lower(), 10)
     # 1. Find the user
     user = db.execute(
         select(User).where(User.email == body.email)
