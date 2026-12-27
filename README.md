@@ -43,7 +43,7 @@ To get many users with tokens at once, call `POST /api/eval/actors`. It is turne
 | GET | `/api/riders/:id/offers` | That rider | Done |
 | POST | `/api/riders/:id/offers/:offerId/accept` | That rider | Done |
 | POST | `/api/payments/webhook` | Payment provider, signed | Done |
-| POST | `/api/support/ask` | Customer | Not built yet (returns 501) |
+| POST | `/api/support/ask` | The order's customer, restaurant or rider, or an admin | Done, see [AI support](#ai-support) |
 | POST | `/api/eval/actors` | Anyone, only when `EVAL_ENABLED=true` | Done |
 | GET | `/health` | Anyone | Done |
 | GET | `/docs` | Anyone | Done |
@@ -64,6 +64,22 @@ data: {"order_id": 1, "status": "PICKED_UP", "rider_id": 3, "rider_location": {"
 
 `rider_location` and `eta_minutes` are `null` until a rider accepts. Lines that start with `:` only keep the connection open. The stream closes after `DELIVERED` or `CANCELLED`.
 
+## AI support
+
+`POST /api/support/ask` answers questions such as "Where is my order?" and "Why is it late?":
+
+```json
+{"question": "Why is it late?", "order_id": 1}
+```
+
+`order_id` is optional. Without it, the customer's newest order is used. The reply looks like this:
+
+```json
+{"answer": "Your order 1 is ACCEPTED. The restaurant is taking longer than usual.", "order_id": 1, "status": "ACCEPTED", "delay_reason": "SLOW_KITCHEN"}
+```
+
+`status` and `delay_reason` always come from the database, never from the AI. If the AI fails, or its answer does not match the real status, the customer gets a plain answer built from the same data.
+
 ## Feature status
 
 | Requirement | Status | Notes |
@@ -74,7 +90,7 @@ data: {"order_id": 1, "status": "PICKED_UP", "rider_id": 3, "rider_location": {"
 | M4 Dispatch | Done | Nearest free rider within 3 km, 30 seconds to accept, then the next rider |
 | M5 Live tracking | Done | Server-sent events with the status, rider location and an ETA that updates |
 | M6 Payments | Done | Signature checked, repeated events ignored, no ACCEPTED before payment |
-| M7 AI support | Not built yet | |
+| M7 AI support | Done | Answers from real order data through tool calls. Every answer is checked against the real status, and every reply has a delay reason |
 | G1 Dispatch race tests | Done | [tests/test_dispatch.py](tests/test_dispatch.py) |
 | G2 Simulator | Not built yet | |
 | Bonus | Not built yet | |
@@ -135,7 +151,7 @@ Copy [.env.example](.env.example) to `.env`. Never commit `.env`.
 | `PAYMENT_WEBHOOK_SECRET` | Required. Checks payment signatures |
 | `PAYMENT_AMOUNT_DIVISOR` | `1` if the provider sends rupees, `100` if it sends paise |
 | `EVAL_ENABLED` | `true` turns on `POST /api/eval/actors` |
-| `AI_API_KEY`, `AI_MODEL` | For AI support, which is not built yet |
+| `AI_API_KEY`, `AI_MODEL` | A Google Gemini key and model name, for AI support. Without a key, customers get plain answers |
 | `WORKER_POLL_SECONDS` | How often the worker looks for new jobs. Default `0.5` |
 | `MAX_DELIVERY_KM` | Longest delivery distance from the restaurant. Default `10` |
 

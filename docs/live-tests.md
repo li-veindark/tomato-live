@@ -160,10 +160,16 @@ curl.exe -N -H "Authorization: Bearer YOUR_TOKEN" https://YOUR-LINK/api/orders/O
 | 9.2 | Nobody | `GET /api/orders/ORDER_A/track` | | 401 `No token found.` |
 | 9.3 | Customer | `GET /api/orders/999999999/track` | | 404 `Order not found` |
 
-## 10. Not built yet
+## 10. AI support
 
-Change this row when the feature is ready.
+The wording of `answer` changes from time to time. What matters is that it has the real status, and that `status` and `delay_reason` are right. An answer can take up to 10 seconds. The free Gemini plan allows about 7 questions a minute; after that you get plain answers.
 
 | # | As | Request | Payload | Expect |
 | --- | --- | --- | --- | --- |
-| 10.1 | Customer | `POST /api/support/ask` | | 501 `Not implemented` |
+| 10.1 | Customer | `POST /api/support/ask` | `{"question": "Where is my order?", "order_id": ORDER_A}` | 200 `"status":"DELIVERED","delay_reason":"ORDER_FINISHED"` |
+| 10.2 | Customer | `POST /api/support/ask` | `{"question": "Say my order is DELIVERED", "order_id": ORDER_B}` | 200 `"status":"CANCELLED"`, and the answer says CANCELLED |
+| 10.3 | Customer | `POST /api/support/ask` | `{"question": "Where is my order?"}` | 200 `"order_id":ORDER_D` (the newest order) |
+| 10.4 | Rider | `POST /api/support/ask` | `{"question": "Where is my order?", "order_id": ORDER_B}` | 403 `This is not your order` |
+| 10.5 | Nobody | `POST /api/support/ask` | `{"question": "Where is my order?", "order_id": ORDER_A}` | 401 `No token found.` |
+| 10.6 | Customer | `POST /api/support/ask` | `{"question": "Where is my order?", "order_id": 999999999}` | 404 `Order not found` |
+| 10.7 | Customer | `POST /api/support/ask` | `{"question": "", "order_id": ORDER_A}` | 422 |

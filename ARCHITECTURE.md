@@ -47,7 +47,7 @@ Paths are exactly as in the brief. Every endpoint except login, the payment webh
 | `POST` | `/api/riders/{id}/location` | That rider | Done |
 | `GET` | `/api/riders/{id}/offers` | That rider (also a test hook for the judges) | Done |
 | `POST` | `/api/riders/{id}/offers/{offerId}/accept` | That rider | Done |
-| `POST` | `/api/support/ask` | Customer | Not started (`501`) |
+| `POST` | `/api/support/ask` | The order's customer, restaurant or rider, or an admin | Done |
 | `POST` | `/api/eval/actors` | Judges (test hook), only when `EVAL_ENABLED` is true | Done |
 | `GET` | `/health` | Anyone | Done |
 
@@ -331,6 +331,46 @@ assigned rider while the order is `READY` or `PICKED_UP`.
 
 Tested in `tests/test_tracking.py` against a real Postgres and Redis.
 
+### AI support
+
+`POST /api/support/ask` takes a `question` and an optional `order_id`. Without an ID it uses the
+caller's newest order as a customer. Someone else's order gets a `403` before the AI is asked.
+
+1. **Load the facts** from the database: the status, rider location, ETA, history and delay reason.
+2. **Release the database connection.** The AI takes seconds, and the pool is small.
+3. **Ask Gemini.** It must call a tool before it can answer:
+
+   | Tool | Returns |
+   | --- | --- |
+   | `get_order` | Status, rider location, ETA and delay reason |
+   | `get_order_timeline` | Everything that has happened to the order, with times |
+
+   The tools take no input, so the AI cannot ask for a different order.
+4. **Check the answer.** It must contain the real status, and no other status name in capitals.
+   Otherwise the customer gets a plain answer built from the same facts.
+
+The plain answer is also used if there is no API key, or the AI fails, is too slow or hits its
+rate limit. A failed call is not repeated. `status` and `delay_reason` in the reply never come
+from the AI.
+
+**What this does not catch:** an answer with the right status but a wrong detail, such as a wrong
+time. The AI's instructions tell it to use only the facts from the tools.
+
+**Delay reasons** are fixed rules, not AI. The time counts from the start of the current stage:
+
+| Reason | When |
+| --- | --- |
+| `WAITING_FOR_PAYMENT` | `PLACED` and not paid |
+| `RESTAURANT_NOT_RESPONDING` | Paid, but not accepted for more than 5 minutes |
+| `SLOW_KITCHEN` | `ACCEPTED` for more than 20 minutes |
+| `NO_RIDER_AVAILABLE` | `READY` for more than 2 minutes with no rider |
+| `RIDER_LATE_TO_PICKUP` | A rider accepted more than 10 minutes ago, but has not picked up |
+| `RIDER_DELAYED` | `PICKED_UP` for more than 30 minutes |
+| `ORDER_FINISHED` | `DELIVERED` or `CANCELLED` |
+| `ON_TIME` | Anything else |
+
+Tested in `tests/test_support.py` with a fake AI, so the tests never call Gemini.
+
 ---
 
 ## 6. Trade-offs
@@ -374,5 +414,5 @@ order through.
 | `riders` | Location pings, nearby search, offers list | Done |
 | `dispatch` | Finding riders, accepting offers | Done |
 | `tracking` | Live stream and ETA | Done |
-| `support` | AI answers, delay reasons | Not started |
+| `support` | AI answers, delay reasons | Done |
 | `eval` | Test users for the judges | Done |
